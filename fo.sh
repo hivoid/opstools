@@ -26,7 +26,8 @@
 #   application/json = jq
 # 首条命中生效, 更具体的 MIME key (如 text/x-shellscript) 写在通配前面
 #
-# 不支持含空格的单个参数; 不支持行尾注释
+# 行尾注释: 空白后的 # 至行尾剥离 (值内紧连字符的 # 保留,
+# 如 --color=#ff0000); 不支持含空格的单个参数; 不支持引号
 #
 # 运行方式判定 (auto 默认):
 #   映射表前缀 > -t/-x 显式开关 > 内置 TUI 名单
@@ -126,8 +127,8 @@ usage() {
 备注:
   - -H 在 find 回退时无额外效果（find 默认包含隐藏文件）；
     -I 在 find 回退时被忽略并警告。
-  - 映射表不支持行尾注释；值按空白拆分为命令与参数，
-    不支持含空格的单个参数。
+  - 映射表支持行尾注释（空白后的 # 至行尾，值内紧连字符的 # 保留）；
+    值按空白拆分为命令与参数，不支持含空格的单个参数。
   - 映射表按 扩展名 → MIME 顺序查找，首条命中生效：含 "/" 的 key
     （如 text/*）按 glob 匹配 file(1) 检出的 MIME 类型，仅在扩展名
     未命中时检测，可覆盖 .bashrc/Makefile 等无扩展名文件。
@@ -222,19 +223,22 @@ should_run_fg() {
 
 # ---------- 打开器映射表 ----------
 # 逐行读取映射表, 输出归一化的 "key<TAB>val" 行:
-# 跳过空行/注释/无 "=" 行; key 去所有空白, val 去首尾空白
+# 跳过空行/整行注释/无 "=" 行; 剥离行尾注释 (空白后的 # 至行尾,
+# 值内紧连字符的 # 保留); key 去所有空白, val 去首尾空白
 # (val 内部空白保留, 交由 parse_opener 拆 argv)。文件不存在则无输出。
 conf_entries() {
   [[ -f "$OPENER_CONF" ]] || return 0
   local line key val
   while IFS= read -r line; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
+    line="${line%%[[:space:]]'#'*}" # 剥离行尾注释
     [[ "$line" == *=* ]] || continue
     key="${line%%=*}"
     val="${line#*=}"
     key="${key//[[:space:]]/}"
     val="${val#"${val%%[![:space:]]*}"}"
     val="${val%"${val##*[![:space:]]}"}"
+    [[ -n "$key" && -n "$val" ]] || continue
     printf '%s\t%s\n' "$key" "$val"
   done <"$OPENER_CONF"
 }
@@ -242,12 +246,19 @@ conf_entries() {
 # 扩展名查找 (key = 扩展名): 从上到下首条命中生效
 lookup_opener_by_ext() {
   local ext="${1,,}" key val # 小写比较 (bash >= 4)
-  while IFS=$'\t' read -r key val; do
+  local -a entries
+  local e
+  # mapfile 先取全量再遍历: 提前 return 会让进程替换管道读端提前关闭,
+  # 写入端 conf_entries 的 printf 反复 EPIPE ("断开的管道" 刷屏)
+  mapfile -t entries < <(conf_entries)
+  ((${#entries[@]})) || return 0
+  for e in "${entries[@]}"; do
+    IFS=$'\t' read -r key val <<<"$e"
     [[ "$ext" == "${key,,}" ]] && {
       echo "$val"
       return 0
     }
-  done < <(conf_entries)
+  done
   return 0
 }
 
@@ -259,7 +270,12 @@ lookup_opener_by_mime() {
   have file || return 0
   mime="$(file -b --mime-type -- "$file" 2>/dev/null)" || return 0
   [[ -n "$mime" ]] || return 0
-  while IFS=$'\t' read -r key val; do
+  local -a entries # 同上: 先取全量再遍历, 避免提前 return 触发 SIGPIPE
+  local e
+  mapfile -t entries < <(conf_entries)
+  ((${#entries[@]})) || return 0
+  for e in "${entries[@]}"; do
+    IFS=$'\t' read -r key val <<<"$e"
     [[ "$key" == */* ]] || continue # 只处理含 "/" 的 MIME 条目
     # RHS 不加引号是刻意的: 按 glob 匹配 (text/*)
     # shellcheck disable=SC2053
@@ -267,7 +283,7 @@ lookup_opener_by_mime() {
       echo "$val"
       return 0
     }
-  done < <(conf_entries)
+  done
   return 0
 }
 
