@@ -119,6 +119,7 @@ usage() {
   1. 映射表前缀约定程序运行方式: "!" = 前台, "&" = 脱钩(脱离当前终端环境)
        md = !nvim
        pdf = &okular
+       text/plain = !nvim
   2. -t / -x 全局强制覆盖
   3. 内置 TUI 名单（nvim/vim/less/htop/emacs 等）→ 前台
   4. 无显示服务器（SSH/纯 TTY）→ 前台
