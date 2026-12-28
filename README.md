@@ -15,6 +15,7 @@ over time.
 | [keydist](#keydist) | Python 3.11+ | Push secrets from one central manifest into each consumer's config file (`.env` / JSON / whole file); run post commands when they change                     |
 | [dly](#dly)         | Python 3.8+  | Open, view, and list daily notes and task notes; short date expressions with composable offsets, configurable editor and viewer |
 | [fo](#fo)           | Bash 4+      | Open any file in seconds: fuzzy-pick with fzf, Enter opens it via a mapped or default opener; optional preview, dry-run |
+| [lsport](#lsport)   | Python 3.8+  | Show which process is listening on a port; TCP/UDP, optional SIGTERM with confirm/dry-run                |
 | [ding](#ding)       | Python 3.8+  | Run a command, or wait for a PID / port / file to finish, then notify you and log the result and duration |
 
 ## Principles
@@ -38,6 +39,7 @@ repository into `~/.local/bin`:
 install -m755 keydist.py ~/.local/bin/keydist
 install -m755 dly.py ~/.local/bin/dly
 install -m755 fo.sh ~/.local/bin/fo
+install -m755 lsport.py ~/.local/bin/lsport
 install -m755 ding.py ~/.local/bin/ding
 ```
 
@@ -732,6 +734,124 @@ and match.
 
 Abandoning the pick is a normal outcome, not an error — same as fzf's own
 conventions; only a real fzf failure (e.g. a bad extra flag) is fatal.
+
+---
+
+## lsport
+
+`lsport` answers one question: who is listening on this port? It lists
+listening TCP (or UDP) sockets and resolves each to a PID, user, start time,
+and command line — and can optionally send `SIGTERM` to the process that
+holds a port, with a confirmation prompt or a dry-run. On Linux it reads
+`ss`, elsewhere it uses `lsof`, and process details come from `ps` /
+`/proc`. Single file, Python 3.8+, standard library only.
+
+### See it in 10 seconds
+
+```bash
+lsport                    # list every listening TCP port
+lsport 8080 5432          # only these ports (numbers or service names like http)
+lsport -u 5353            # UDP instead of TCP
+lsport -k -n 8080         # dry-run: print what would be killed, send nothing
+```
+
+```console
+$ lsport 8080
+PORT        PID  USER       STARTED                  COMMAND
+8080/tcp    1234  alice      Mon Dec 28 10:00:00 2026 node server.js
+```
+
+### Use cases
+
+- **Find the process behind a port** — `lsport 8080` tells you the PID,
+  user, start time, and command line in one line; port numbers and service
+  names from `/etc/services` both work.
+- **Free a stuck port safely** — `lsport -k 8080` asks before sending
+  `SIGTERM`; `-n` shows what would happen and sends nothing, `-y` skips the
+  prompt.
+- **Inspect, not just list** — `lsport -v 8080` prints the full command line
+  when it is truncated, and shows the process working directory when it is
+  readable.
+- **See UDP listeners too** — `lsport -u` switches to UDP sockets.
+- **Check what a service name resolves to** — `lsport http` is the same as
+  looking up the port in `/etc/services` yourself.
+
+### Configuration
+
+Everything is configured at the top of the script (no env vars, no config
+files) — edit and use:
+
+```python
+YES_WORD    = "y"   # word typed at the kill confirmation prompt
+CMD_WIDTH   = 60    # command-line display width unless --verbose
+CMD_TIMEOUT = 5     # timeout for ss/lsof/ps calls (seconds)
+```
+
+### Usage
+
+```bash
+lsport                    # all listening TCP ports
+lsport 8080               # only port 8080
+lsport http 5432          # service names work too
+lsport -u 5353            # UDP listeners
+lsport -v 8080            # full command line and cwd
+lsport -k 8080            # send SIGTERM, with confirmation
+lsport -k -y 8080         # send SIGTERM, no confirmation
+lsport -k -n 8080         # dry-run: print only what would happen
+```
+
+| Option              | Meaning                                                          |
+| ------------------- | ---------------------------------------------------------------- |
+| `-u`, `--udp`       | look at UDP instead of TCP                                       |
+| `-v`, `--verbose`   | show the full command line (and cwd when available)              |
+| `-k`, `--kill`      | send `SIGTERM` to the process holding the port                   |
+| `-n`, `--dry-run`   | only with `-k`; print the action instead of sending a signal     |
+| `-y`, `--yes`       | skip the kill confirmation prompt                                |
+
+### Behavior
+
+- On Linux the data source is `ss -ltnpH` (TCP) / `ss -lunpH` (UDP); on
+  macOS and other systems it is `lsof`. Process details come from `/proc`
+  plus `ps`; anything unreadable is simply omitted.
+- Rows are sorted by port and PID. With no positional ports, every listening
+  port is shown; otherwise only the given ports are listed.
+- Without root, other users' processes show `-` for PID and `?` elsewhere —
+  the kernel simply does not hand out those details to non-owners.
+- `-k` sends `SIGTERM` and nothing else. It refuses `PID 1` and its own PID;
+  a process that disappears first or lacks permission is reported instead of
+  failing the run.
+- `-n` requires `-k`; `-k` requires at least one port. Unknown port/service
+  names exit `2`; missing both `ss` and `lsof` exits `3`.
+
+### Cheatsheet
+
+| Command                | Effect                                              |
+| ---------------------- | --------------------------------------------------- |
+| `lsport`               | list all listening TCP ports                        |
+| `lsport 8080`          | only port 8080                                      |
+| `lsport http`          | resolve a service name to its port                  |
+| `lsport -u 5353`       | UDP instead of TCP                                  |
+| `lsport -v 8080`       | full command line and cwd                           |
+| `lsport -k 8080`       | send `SIGTERM`, asking first                        |
+| `lsport -k -y 8080`    | send `SIGTERM` without asking                       |
+| `lsport -k -n 8080`    | dry-run: print the action, send nothing             |
+
+### FAQ
+
+**Why can't I see other users' PIDs?**
+
+The kernel only exposes PID and process details to the process owner (or
+root). `lsport` shows what the kernel allows and marks the rest as unknown.
+
+**What does `-k` actually send?**
+
+Only `SIGTERM`, one prompt per target PID unless `-y` is given, and never to
+`PID 1` or to `lsport` itself. Use `-n` first if you want to see what would
+happen.
+
+**What if neither `ss` nor `lsof` is installed?**
+
+The tool exits `3` with a message; it does not guess.
 
 ---
 
