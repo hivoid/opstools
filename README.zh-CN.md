@@ -13,6 +13,7 @@ English: [README.md](README.md)
 | [keydist](#keydist) | Python 3.11+ | 把需要加密管理分发的 secrets 分发到各消费端配置文件（`.env` / JSON / 整文件），内容变化时执行 post 命令 |
 | [dly](#dly)         | Python 3.8+  | 打开、查看、列出每日笔记与任务笔记；简短日期表达式与可组合偏移，编辑器与查看命令可配置                  |
 | [fo](#fo)           | Bash 4+      | 以最快速度打开目标文件：模糊选择、回车即开，按映射表或默认程序分发；可选预览、dry-run                   |
+| [lsport](#lsport)   | Python 3.8+  | 显示监听指定端口的进程；支持 TCP/UDP，可选带确认/dry-run 的 SIGTERM                                    |
 | [ding](#ding)       | Python 3.8+  | 运行命令，或等待 PID / 端口 / 文件就绪，结束后通知并记录结果与耗时                                     |
 
 ## 设计原则
@@ -33,6 +34,7 @@ English: [README.md](README.md)
 install -m755 keydist.py ~/.local/bin/keydist
 install -m755 dly.py ~/.local/bin/dly
 install -m755 fo.sh ~/.local/bin/fo
+install -m755 lsport.py ~/.local/bin/lsport
 install -m755 ding.py ~/.local/bin/ding
 ```
 
@@ -659,6 +661,117 @@ fo -- --multi --height 40%   # -- 之后的参数原样传给 fzf
 
 放弃选择是正常结局而非错误——与 fzf 自身的退出约定一致；只有 fzf 真实
 故障（如传了非法旗标）才报错退出。
+
+---
+
+## lsport
+
+`lsport` 回答一个问题：谁在监听这个端口？它列出处于监听状态的 TCP（或
+UDP）端口，并解析出对应的 PID、用户、启动时间和命令行——可选向占用端口的
+进程发送 `SIGTERM`，可先确认，也可 dry-run。Linux 上读取 `ss`，其他系统
+使用 `lsof`，进程详情来自 `ps` / `/proc`。单文件、Python 3.8+、仅依赖
+标准库。
+
+### 十秒看效果
+
+```bash
+lsport                    # 列出所有监听中的 TCP 端口
+lsport 8080 5432          # 只看这些端口（数字或 /etc/services 里的服务名，如 http）
+lsport -u 5353            # 看 UDP 而不是 TCP
+lsport -k -n 8080         # dry-run：只打印会做什么，不发信号
+```
+
+```console
+$ lsport 8080
+PORT        PID  USER       STARTED                  COMMAND
+8080/tcp    1234  alice      Mon Dec 28 10:00:00 2026 node server.js
+```
+
+### 使用场景
+
+- **找出占用端口的进程** — `lsport 8080` 一行给出 PID、用户、启动时间和
+  命令行；端口号和 `/etc/services` 里的服务名都支持。
+- **安全释放被占端口** — `lsport -k 8080` 发送 `SIGTERM` 前先确认；
+  `-n` 只打印会做什么、不发信号，`-y` 跳过确认。
+- **查看而非仅列出** — `lsport -v 8080` 在命令行被截断时显示完整内容，
+  可读到时还会显示进程工作目录。
+- **UDP 监听也能看** — `lsport -u` 切换到 UDP 套接字。
+- **查看服务名对应端口** — `lsport http` 等价于自己查
+  `/etc/services`。
+
+### 配置
+
+全部配置都在脚本顶部（没有环境变量、没有配置文件）——直接编辑使用：
+
+```python
+YES_WORD    = "y"   # kill 确认提示时输入的词
+CMD_WIDTH   = 60    # 非 --verbose 时命令行显示宽度
+CMD_TIMEOUT = 5     # ss/lsof/ps 调用超时（秒）
+```
+
+### 用法
+
+```bash
+lsport                    # 所有监听中的 TCP 端口
+lsport 8080               # 只看端口 8080
+lsport http 5432          # 服务名也可以
+lsport -u 5353            # UDP 监听端口
+lsport -v 8080            # 完整命令行和 cwd
+lsport -k 8080            # 发送 SIGTERM，先确认
+lsport -k -y 8080         # 发送 SIGTERM，不确认
+lsport -k -n 8080         # dry-run：只打印会做什么
+```
+
+| 选项                | 含义                                              |
+| ------------------- | ------------------------------------------------- |
+| `-u`, `--udp`       | 看 UDP 而不是 TCP                                 |
+| `-v`, `--verbose`   | 显示完整命令行（可读到时还包括 cwd）              |
+| `-k`, `--kill`      | 向占用端口的进程发送 `SIGTERM`                    |
+| `-n`, `--dry-run`   | 只与 `-k` 同用；打印动作而不发信号                |
+| `-y`, `--yes`       | 跳过 kill 确认提示                                |
+
+### 行为细节
+
+- Linux 上数据源是 `ss -ltnpH`（TCP）/ `ss -lunpH`（UDP）；macOS 及
+  其他系统使用 `lsof`。进程详情来自 `/proc` 加 `ps`；读不到的字段就
+  不显示。
+- 输出按端口和 PID 排序。不带位置参数时列出所有监听端口；给出端口
+  则只列这些端口。
+- 非 root 时，其他用户的进程 PID 显示为 `-`，其他字段显示 `?`——内核
+  本来就不向非属主提供这些细节。
+- `-k` 只发送 `SIGTERM`。它会拒绝 `PID 1` 和自身 PID；进程已消失或
+  没有权限时只报告，不让整次运行失败。
+- `-n` 必须与 `-k` 同用；`-k` 必须指定端口。未知的端口/服务名退出 `2`；
+  既没有 `ss` 也没有 `lsof` 退出 `3`。
+
+### 速查表
+
+| 命令                   | 作用                                              |
+| ---------------------- | ------------------------------------------------- |
+| `lsport`               | 列出所有监听中的 TCP 端口                         |
+| `lsport 8080`          | 只看端口 8080                                     |
+| `lsport http`          | 解析服务名对应端口                                |
+| `lsport -u 5353`       | UDP 而不是 TCP                                    |
+| `lsport -v 8080`       | 完整命令行和 cwd                                  |
+| `lsport -k 8080`       | 发送 `SIGTERM`，先确认                            |
+| `lsport -k -y 8080`    | 发送 `SIGTERM`，不确认                            |
+| `lsport -k -n 8080`    | dry-run：打印动作，不发信号                       |
+
+### FAQ
+
+**为什么看不到其他用户的 PID？**
+
+内核只把 PID 和进程细节暴露给属主（或 root）。`lsport` 只显示内核允许的
+内容，其余标记为未知。
+
+**`-k` 到底发送什么信号？**
+
+只发送 `SIGTERM`，除非给出 `-y`，否则每个目标 PID 都会询问一次；
+绝不会发给 `PID 1` 或 `lsport` 自身。想先看清会发生什么就用 `-n`。
+
+**既没有 `ss` 也没有 `lsof` 怎么办？**
+
+工具退出码 `3` 并给出提示；它不会瞎猜。
 
 ---
 
