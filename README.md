@@ -10,13 +10,13 @@ over time.
 
 ## Tools
 
-| Tool                | Language     | Description                                                                                                                     |
-| ------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| [keydist](#keydist) | Python 3.11+ | Push secrets from one central manifest into each consumer's config file (`.env` / JSON / whole file); run post commands when they change                     |
-| [dly](#dly)         | Python 3.8+  | Open, view, and list daily notes and task notes; short date expressions with composable offsets, configurable editor and viewer |
-| [fo](#fo)           | Bash 4+      | Open any file in seconds: fuzzy-pick with fzf, Enter opens it via a mapped or default opener; optional preview, dry-run |
-| [lsport](#lsport)   | Python 3.8+  | Show which process is listening on a port; TCP/UDP, optional SIGTERM with confirm/dry-run                |
-| [ding](#ding)       | Python 3.8+  | Run a command, or wait for a PID / port / file to finish, then notify you and log the result and duration |
+| Tool                | Language     | Description                                                                                                                              |
+| ------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [keydist](#keydist) | Python 3.11+ | Push secrets from one central manifest into each consumer's config file (`.env` / JSON / whole file); run post commands when they change |
+| [dly](#dly)         | Python 3.8+  | Open, view, and list daily notes and task notes; short date expressions with composable offsets, configurable editor and viewer          |
+| [fo](#fo)           | Bash 4+      | Open any file in seconds: fuzzy-pick with fzf, Enter opens it via a mapped or default opener; optional preview, dry-run                  |
+| [lsport](#lsport)   | Python 3.8+  | Show which process is listening on a port; TCP/UDP, optional SIGTERM with confirm/dry-run                                                |
+| [ding](#ding)       | Python 3.8+  | Event: run a command or wait for a PID/port/file condition to be met, then notify you and log the result and duration                    |
 
 ## Principles
 
@@ -186,14 +186,14 @@ post = "systemctl restart mytok"
 
 ### Secret forms
 
-| Form                                | Meaning                                                                                                         |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| bare string / number / boolean      | literal value (booleans render as `true` / `false`)                                                             |
-| `{ env = "NAME" }`                  | process environment variable `NAME`                                                                             |
-| `{ envfile = "PATH", key = "KEY" }` | value of `KEY` in a dotenv file; omit `key` when the file holds exactly one pair                                |
-| `{ file = "PATH" }`                 | whole file content, trailing newline stripped (handy for private keys)                                          |
-| `{ chain = [e1, e2, …] }`           | try elements in order, first success wins; elements may be literals or references (a nested `chain` is allowed) |
-| `{ concat = [e1, e2, …] }`          | join all elements in order; any failing element fails the whole secret (elements as in `chain`)                 |
+| Form                                  | Meaning                                                                                                                                             |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| bare string / number / boolean        | literal value (booleans render as `true` / `false`)                                                                                                 |
+| `{ env = "NAME" }`                    | process environment variable `NAME`                                                                                                                 |
+| `{ envfile = "PATH", key = "KEY" }`   | value of `KEY` in a dotenv file; omit `key` when the file holds exactly one pair                                                                    |
+| `{ file = "PATH" }`                   | whole file content, trailing newline stripped (handy for private keys)                                                                              |
+| `{ chain = [e1, e2, …] }`             | try elements in order, first success wins; elements may be literals or references (a nested `chain` is allowed)                                     |
+| `{ concat = [e1, e2, …] }`            | join all elements in order; any failing element fails the whole secret (elements as in `chain`)                                                     |
 | `{ pipe = { cmd = "…", input = … } }` | external command: optional `input` (literal or reference) goes to stdin, stdout minus trailing newline is the value; non-zero exit fails the secret |
 
 A reference table must set exactly one of `env` / `envfile` / `file` /
@@ -217,7 +217,7 @@ and error-prone to quote). Pipe commands execute under `--dry-run` too — the
 diff needs the real value — so they must be deterministic and side-effect
 free; a secret resolving to different values across targets draws a warning,
 since it would make every run look like a change. Mind the direction: tools
-like `age` randomize encryption by design, so pipe is best used to *decrypt*
+like `age` randomize encryption by design, so pipe is best used to _decrypt_
 a ciphertext encrypted once offline (or `openssl enc` with a fixed `-S` salt).
 
 ### Output formats
@@ -226,10 +226,10 @@ Each target is written in one of three formats: set `format = "..."`
 explicitly, or let keydist infer it from the path suffix (`.json` → `json`);
 raw has no reliable path signature and must be declared explicitly:
 
-| Format          | Written shape                                                                        |
-| --------------- | ------------------------------------------------------------------------------------ |
-| `env` (default) | key=value lines, quoted per style (see next table)                                   |
-| `json`          | merged into the top-level JSON object; the existing file must be a valid object or the whole target fails |
+| Format          | Written shape                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `env` (default) | key=value lines, quoted per style (see next table)                                                              |
+| `json`          | merged into the top-level JSON object; the existing file must be a valid object or the whole target fails       |
 | `raw`           | a single secret (`secret = "name"`) becomes the whole file content; written verbatim, no trailing newline added |
 
 `json` idempotence compares parsed values: an existing file that differs
@@ -695,20 +695,20 @@ fo -- --multi --height 40%   # args after -- go straight to fzf
 
 ### Cheatsheet
 
-| Command             | Effect                                               |
-| ------------------- | ---------------------------------------------------- |
-| `fo`                | pick in the current directory, open with the default |
-| `fo kate`           | pick, open explicitly with kate                      |
-| `fo -d ~/src`       | search under ~/src                                   |
-| `fo -l`             | reuse the last searched directory                    |
-| `fo -m`             | pick several files, open each in turn                |
-| `fo -p`             | built-in preview pane (bat/chafa/viu/pdftotext)      |
-| `fo -H` / `fo -I`   | hidden files / skip .gitignore (fd only)             |
-| `fo -n`             | print what would run instead of opening              |
-| `fo -t`             | run all openers in the foreground                    |
-| `fo -x`             | run all openers detached                             |
-| `fo -- --multi`     | pass extra flags straight to fzf                     |
-| `fo -h`             | show the usage text                                  |
+| Command           | Effect                                               |
+| ----------------- | ---------------------------------------------------- |
+| `fo`              | pick in the current directory, open with the default |
+| `fo kate`         | pick, open explicitly with kate                      |
+| `fo -d ~/src`     | search under ~/src                                   |
+| `fo -l`           | reuse the last searched directory                    |
+| `fo -m`           | pick several files, open each in turn                |
+| `fo -p`           | built-in preview pane (bat/chafa/viu/pdftotext)      |
+| `fo -H` / `fo -I` | hidden files / skip .gitignore (fd only)             |
+| `fo -n`           | print what would run instead of opening              |
+| `fo -t`           | run all openers in the foreground                    |
+| `fo -x`           | run all openers detached                             |
+| `fo -- --multi`   | pass extra flags straight to fzf                     |
+| `fo -h`           | show the usage text                                  |
 
 ### FAQ
 
@@ -800,13 +800,13 @@ lsport -k -y 8080         # send SIGTERM, no confirmation
 lsport -k -n 8080         # dry-run: print only what would happen
 ```
 
-| Option              | Meaning                                                          |
-| ------------------- | ---------------------------------------------------------------- |
-| `-u`, `--udp`       | look at UDP instead of TCP                                       |
-| `-v`, `--verbose`   | show the full command line (and cwd when available)              |
-| `-k`, `--kill`      | send `SIGTERM` to the process holding the port                   |
-| `-n`, `--dry-run`   | only with `-k`; print the action instead of sending a signal     |
-| `-y`, `--yes`       | skip the kill confirmation prompt                                |
+| Option            | Meaning                                                      |
+| ----------------- | ------------------------------------------------------------ |
+| `-u`, `--udp`     | look at UDP instead of TCP                                   |
+| `-v`, `--verbose` | show the full command line (and cwd when available)          |
+| `-k`, `--kill`    | send `SIGTERM` to the process holding the port               |
+| `-n`, `--dry-run` | only with `-k`; print the action instead of sending a signal |
+| `-y`, `--yes`     | skip the kill confirmation prompt                            |
 
 ### Behavior
 
@@ -825,16 +825,16 @@ lsport -k -n 8080         # dry-run: print only what would happen
 
 ### Cheatsheet
 
-| Command                | Effect                                              |
-| ---------------------- | --------------------------------------------------- |
-| `lsport`               | list all listening TCP ports                        |
-| `lsport 8080`          | only port 8080                                      |
-| `lsport http`          | resolve a service name to its port                  |
-| `lsport -u 5353`       | UDP instead of TCP                                  |
-| `lsport -v 8080`       | full command line and cwd                           |
-| `lsport -k 8080`       | send `SIGTERM`, asking first                        |
-| `lsport -k -y 8080`    | send `SIGTERM` without asking                       |
-| `lsport -k -n 8080`    | dry-run: print the action, send nothing             |
+| Command             | Effect                                  |
+| ------------------- | --------------------------------------- |
+| `lsport`            | list all listening TCP ports            |
+| `lsport 8080`       | only port 8080                          |
+| `lsport http`       | resolve a service name to its port      |
+| `lsport -u 5353`    | UDP instead of TCP                      |
+| `lsport -v 8080`    | full command line and cwd               |
+| `lsport -k 8080`    | send `SIGTERM`, asking first            |
+| `lsport -k -y 8080` | send `SIGTERM` without asking           |
+| `lsport -k -n 8080` | dry-run: print the action, send nothing |
 
 ### FAQ
 
@@ -904,13 +904,13 @@ Exactly one mode may be selected per invocation. With no mode, `ding` prints
 the help text and exits `2`; combining modes is a usage error and also exits
 `2`.
 
-| Mode    | Invocation                    | Waits until / does                                                            |
-| ------- | ----------------------------- | ----------------------------------------------------------------------------- |
-| Command | `ding [--] CMD [ARG…]`        | command exits; its exit code is passed through                                |
-| PID     | `ding -p PID`                 | process `PID` no longer exists                                                |
-| Port    | `ding -w [HOST:]PORT`         | a TCP connection to `HOST:PORT` succeeds                                      |
-| File    | `ding -f PATH`                | `PATH` exists (`~` expanded)                                                  |
-| Log     | `ding -l [N]`                 | does not wait; prints the most recent `N` log entries (default `20`)          |
+| Mode    | Invocation             | Waits until / does                                                   |
+| ------- | ---------------------- | -------------------------------------------------------------------- |
+| Command | `ding [--] CMD [ARG…]` | command exits; its exit code is passed through                       |
+| PID     | `ding -p PID`          | process `PID` no longer exists                                       |
+| Port    | `ding -w [HOST:]PORT`  | a TCP connection to `HOST:PORT` succeeds                             |
+| File    | `ding -f PATH`         | `PATH` exists (`~` expanded)                                         |
+| Log     | `ding -l [N]`          | does not wait; prints the most recent `N` log entries (default `20`) |
 
 - Command mode runs the command without a shell, so shell syntax needs an
   explicit shell (`ding -- sh -c 'make test | tail'`). When the command does
@@ -986,15 +986,15 @@ ding -l                            # show the last 20 log entries
 ding -l 10                         # show the last 10
 ```
 
-| Option                       | Meaning                                                    |
-| ---------------------------- | ---------------------------------------------------------- |
-| `-p`, `--pid PID`            | wait for PID to exit                                       |
-| `-w`, `--wait-port TARGET`   | wait for `[HOST:]PORT` to accept TCP connections           |
-| `-f`, `--wait-file PATH`     | wait for PATH to appear                                    |
-| `-i`, `--interval SEC`       | probe interval for wait modes (default `2.0`)              |
-| `-t`, `--timeout SEC`        | maximum wait/run time; timeout exits `124`                 |
-| `-q`, `--quiet`              | do not send notifications; still log and print the summary |
-| `-l`, `--log [N]`            | show the last `N` log entries (default `20`)               |
+| Option                     | Meaning                                                    |
+| -------------------------- | ---------------------------------------------------------- |
+| `-p`, `--pid PID`          | wait for PID to exit                                       |
+| `-w`, `--wait-port TARGET` | wait for `[HOST:]PORT` to accept TCP connections           |
+| `-f`, `--wait-file PATH`   | wait for PATH to appear                                    |
+| `-i`, `--interval SEC`     | probe interval for wait modes (default `2.0`)              |
+| `-t`, `--timeout SEC`      | maximum wait/run time; timeout exits `124`                 |
+| `-q`, `--quiet`            | do not send notifications; still log and print the summary |
+| `-l`, `--log [N]`          | show the last `N` log entries (default `20`)               |
 
 ### Behavior
 
@@ -1018,18 +1018,18 @@ ding -l 10                         # show the last 10
 
 ### Cheatsheet
 
-| Command                         | Effect                                                   |
-| ------------------------------- | -------------------------------------------------------- |
-| `ding -- make test`             | run command, notify + log on finish                      |
-| `ding -p 12345`                 | wait for PID 12345 to exit                               |
-| `ding -w 8080`                  | wait for local port 8080                                 |
-| `ding -w host:5432`             | wait for host:5432                                       |
-| `ding -f path`                  | wait for a file/directory to appear                      |
-| `ding -t 600 -w 8080`           | wait at most 600 seconds (timeout exit `124`)            |
-| `ding -i 0.5 -w 8080`           | probe every 0.5 seconds                                  |
-| `ding -q -- make test`          | log only; suppress notifications                         |
-| `ding -l` / `ding -l 10`        | show recent log entries (default 20)                     |
-| `ding -h`                       | show usage text                                          |
+| Command                  | Effect                                        |
+| ------------------------ | --------------------------------------------- |
+| `ding -- make test`      | run command, notify + log on finish           |
+| `ding -p 12345`          | wait for PID 12345 to exit                    |
+| `ding -w 8080`           | wait for local port 8080                      |
+| `ding -w host:5432`      | wait for host:5432                            |
+| `ding -f path`           | wait for a file/directory to appear           |
+| `ding -t 600 -w 8080`    | wait at most 600 seconds (timeout exit `124`) |
+| `ding -i 0.5 -w 8080`    | probe every 0.5 seconds                       |
+| `ding -q -- make test`   | log only; suppress notifications              |
+| `ding -l` / `ding -l 10` | show recent log entries (default 20)          |
+| `ding -h`                | show usage text                               |
 
 ### FAQ
 
