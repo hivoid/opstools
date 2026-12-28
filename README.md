@@ -15,6 +15,7 @@ over time.
 | [keydist](#keydist) | Python 3.11+ | Push secrets from one central manifest into each consumer's config file (`.env` / JSON / whole file); run post commands when they change                     |
 | [dly](#dly)         | Python 3.8+  | Open, view, and list daily notes and task notes; short date expressions with composable offsets, configurable editor and viewer |
 | [fo](#fo)           | Bash 4+      | Open any file in seconds: fuzzy-pick with fzf, Enter opens it via a mapped or default opener; optional preview, dry-run |
+| [ding](#ding)       | Python 3.8+  | Run a command, or wait for a PID / port / file to finish, then notify you and log the result and duration |
 
 ## Principles
 
@@ -37,6 +38,7 @@ repository into `~/.local/bin`:
 install -m755 keydist.py ~/.local/bin/keydist
 install -m755 dly.py ~/.local/bin/dly
 install -m755 fo.sh ~/.local/bin/fo
+install -m755 ding.py ~/.local/bin/ding
 ```
 
 ---
@@ -730,3 +732,213 @@ and match.
 
 Abandoning the pick is a normal outcome, not an error — same as fzf's own
 conventions; only a real fzf failure (e.g. a bad extra flag) is fatal.
+
+---
+
+## ding
+
+`ding` waits for something to finish and then tells you: run a command, wait
+for a PID to exit, wait for a port to start listening, or wait for a file to
+appear — then log the outcome and duration and send a notification. Waiting
+modes probe at a fixed interval, and every mode shares the same timeout,
+quiet, logging, notification, and exit-code behavior. Single file, Python 3.8+,
+standard library only.
+
+### See it in 10 seconds
+
+```bash
+ding -- true                       # run a quick command; logs and notifies
+ding -t 5 -w 8080                  # wait up to 5 s for local port 8080
+ding -l 5                          # show the last 5 log entries
+```
+
+```console
+$ ding -- true
+ding: 成功，用时 0s · true
+$ ding -l 2
+2026-12-28T12:00:00  ok               0s  true
+```
+
+The per-run summary goes to stderr; the log line goes to
+`~/.local/state/ding.log`; the notification is sent unless `-q` is given.
+Command stdout/stderr is inherited untouched — `ding` records only the
+outcome and elapsed time, not the command's output.
+
+### Use cases
+
+- **Stop watching long builds and tests** — prefix or wrap the command:
+  `ding -- make test`; walk away and get a desktop notification with the
+  result and duration when it finishes.
+- **Wait for a service before testing** — `ding -t 60 -w 5432` blocks until
+  the database accepts TCP connections, or exits `124` after a minute.
+- **Wait for a background process** — `ding -p 12345` waits until that PID
+  is gone; useful after detaching a daemon or a long-running job.
+- **Wait for a lock or marker file** — `ding -f /tmp/x.lock` waits until the
+  path exists (either a file or a directory); `~` is expanded.
+- **Keep a history, skip the popup** — each completed command or wait run is
+  appended to `~/.local/state/ding.log`; `-q` suppresses only the notification.
+
+### Modes
+
+Exactly one mode may be selected per invocation. With no mode, `ding` prints
+the help text and exits `2`; combining modes is a usage error and also exits
+`2`.
+
+| Mode    | Invocation                    | Waits until / does                                                            |
+| ------- | ----------------------------- | ----------------------------------------------------------------------------- |
+| Command | `ding [--] CMD [ARG…]`        | command exits; its exit code is passed through                                |
+| PID     | `ding -p PID`                 | process `PID` no longer exists                                                |
+| Port    | `ding -w [HOST:]PORT`         | a TCP connection to `HOST:PORT` succeeds                                      |
+| File    | `ding -f PATH`                | `PATH` exists (`~` expanded)                                                  |
+| Log     | `ding -l [N]`                 | does not wait; prints the most recent `N` log entries (default `20`)          |
+
+- Command mode runs the command without a shell, so shell syntax needs an
+  explicit shell (`ding -- sh -c 'make test | tail'`). When the command does
+  not start with `-`, `ding cmd args` works too; use `--` whenever command
+  arguments could look like `ding` flags.
+- PID mode requires a positive integer; liveness is checked with
+  `os.kill(PID, 0)` — a permission error still counts as alive.
+- Port mode defaults the host to `127.0.0.1`; `HOST:PORT` and bracketed IPv6
+  such as `[::1]:5432` are accepted. Each probe attempts a TCP connection with
+  a 1-second timeout.
+- File mode checks `os.path.exists` (no globbing); waiting for a directory
+  works the same as waiting for a file.
+- Log mode prints one formatted line per entry and exits `0`; if no log file
+  exists yet it prints `ding: 还没有日志` on stderr and still exits `0`.
+
+### Configuration
+
+Everything is configured at the top of the script (no env vars, no config
+files) — edit and use:
+
+```python
+LOG_PATH  = os.path.expanduser("~/.local/state/ding.log")  # TSV log file
+INTERVAL  = 2.0    # default probe interval in seconds
+NOTIFY_APP = "ding"  # application name shown by notify-send
+NOTIFY_MS  = 8000    # notify-send display duration in milliseconds
+```
+
+The log directory is created on demand. Log write failures are reported on
+stderr but never abort the run; notification failures are ignored.
+
+### Notifications and logging
+
+Notifications are attempted in this order:
+
+1. `notify-send` on Linux/desktops that provide it (`-u normal` on success,
+   `-u critical` on failure/timeout/interrupt, `-t 8000` display time);
+2. `osascript` on macOS (`display notification`), when running on Darwin;
+3. fallback: writes `ding: <title>` into the terminal title (OSC sequence)
+   and rings the terminal bell.
+
+Unless `-q` / `--quiet` is given, the notification title is the outcome
+(`成功`, `失败 (退出码 N)`, `超时`, `中断`, or the wait-mode success label) and
+the body is the formatted duration plus the command/description truncated to
+80 characters. The summary printed to stderr is always emitted, quiet or not.
+
+Each run except an unknown command appends one tab-separated line to the log:
+
+```text
+2026-12-28T12:00:00<TAB>ok<TAB>0<TAB>true
+```
+
+Columns are: local timestamp (`%Y-%m-%dT%H:%M:%S`), status (`ok`, `rc=N`,
+`timeout`, `interrupt`), integer elapsed seconds, and the command (joined with
+`shlex` quoting) or wait description such as `PID 123 退出`,
+`端口 127.0.0.1:8080 开放`, or `文件 /tmp/x.lock 出现`. `-l [N]` parses the
+four columns and prints a readable table; malformed lines are printed raw.
+
+### Usage
+
+```bash
+ding -- make test                  # run a command; notify result + duration
+ding make test                     # same; `--` optional if command starts with no `-`
+ding -- sh -c 'make test | tail'   # shell pipelines need an explicit shell
+ding -p 12345                      # wait for PID 12345 to exit
+ding -w 8080                       # wait for 127.0.0.1:8080 to listen
+ding -w localhost:5432             # wait for a specific host
+ding -w '[::1]:5432'               # bracketed IPv6 host
+ding -f /tmp/x.lock                # wait for a path to appear
+ding -t 600 -w 8080                # timeout after 600 s (exit 124)
+ding -i 0.5 -f build/done          # probe every 0.5 s
+ding -q -- make test               # log only, no popup
+ding -l                            # show the last 20 log entries
+ding -l 10                         # show the last 10
+```
+
+| Option                       | Meaning                                                    |
+| ---------------------------- | ---------------------------------------------------------- |
+| `-p`, `--pid PID`            | wait for PID to exit                                       |
+| `-w`, `--wait-port TARGET`   | wait for `[HOST:]PORT` to accept TCP connections           |
+| `-f`, `--wait-file PATH`     | wait for PATH to appear                                    |
+| `-i`, `--interval SEC`       | probe interval for wait modes (default `2.0`)              |
+| `-t`, `--timeout SEC`        | maximum wait/run time; timeout exits `124`                 |
+| `-q`, `--quiet`              | do not send notifications; still log and print the summary |
+| `-l`, `--log [N]`            | show the last `N` log entries (default `20`)               |
+
+### Behavior
+
+- The five modes are mutually exclusive; exactly one must be selected. No
+  arguments prints help and exits `2`; conflicting modes, a non-positive PID,
+  or a malformed `-w` target trigger an argparse error and exit `2`.
+- Command mode uses `subprocess.run` with inherited stdout/stderr. If `-t`
+  expires, the child is killed and reaped, and `ding` exits `124`; a missing
+  executable prints `ding: 找不到命令: …` on stderr and exits `127` without
+  logging or notifying; Ctrl-C exits `130`.
+- Wait modes print `ding: 等待 <what> …（Ctrl-C 取消）` on stderr, probe once
+  immediately, then sleep `--interval` between probes. A probe that succeeds
+  exits `0`; exceeding `--timeout` exits `124`; Ctrl-C exits `130` and logs
+  `interrupt`. Timeout only stops waiting — it does not kill the watched PID
+  or remove the watched file.
+- A command's own exit code is propagated as-is (including non-zero values);
+  notification/log status distinguishes successful (`ok`) from failed
+  (`rc=N`) runs.
+- `-l` is read-only and exits `0` even when the log is missing or empty.
+- `__main__` catches a top-level KeyboardInterrupt and exits `130`.
+
+### Cheatsheet
+
+| Command                         | Effect                                                   |
+| ------------------------------- | -------------------------------------------------------- |
+| `ding -- make test`             | run command, notify + log on finish                      |
+| `ding -p 12345`                 | wait for PID 12345 to exit                               |
+| `ding -w 8080`                  | wait for local port 8080                                 |
+| `ding -w host:5432`             | wait for host:5432                                       |
+| `ding -f path`                  | wait for a file/directory to appear                      |
+| `ding -t 600 -w 8080`           | wait at most 600 seconds (timeout exit `124`)            |
+| `ding -i 0.5 -w 8080`           | probe every 0.5 seconds                                  |
+| `ding -q -- make test`          | log only; suppress notifications                         |
+| `ding -l` / `ding -l 10`        | show recent log entries (default 20)                     |
+| `ding -h`                       | show usage text                                          |
+
+### FAQ
+
+**Why does `ding` need `--` before the command?**
+
+Options before `--` are parsed by `ding`; without the separator, a command
+argument that matches one of `ding`'s own flags (e.g. `-p` or `-t`) can be
+consumed by `ding` instead of reaching the program. `ding make test` works
+when nothing looks like a flag; `ding -- make -j4` is the unambiguous form.
+
+**Does it capture the command's output?**
+
+No. The child inherits stdout and stderr, so output streams to your terminal
+as usual; the log records only status, elapsed seconds, and the quoted
+command. Redirect the command's output yourself if you need it later.
+
+**What happens on timeout?**
+
+Command mode kills and reaps the child and exits `124`. Wait modes stop
+polling and exit `124`, leaving the watched process/file untouched.
+
+**What exit codes does it use?**
+
+The child command's exit code in command mode; `124` on timeout; `127` when
+the command cannot be found; `130` on Ctrl-C; `2` for argument/usage errors;
+`0` for successful waits and for `-l`.
+
+**What if there is no desktop notification daemon?**
+
+`notify-send` is tried first, then `osascript` on macOS, then the terminal
+title plus bell fallback. The result is still printed on stderr and written to
+the log, so `ding -l` always shows what happened.
