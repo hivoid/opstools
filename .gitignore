@@ -8,8 +8,8 @@
 /build/
 /bin/
 /tmp/
-/__pycache__/
 /.ruff_cache/
+__pycache__
 
 # === 编辑器与 IDE ===
 .idea/
