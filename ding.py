@@ -8,12 +8,17 @@
   ding -w 8080               等本机端口开始监听（可写 host:port）
   ding -f /tmp/x.lock        等文件出现
   ding -t 600 -w 8080        最多等 600 秒，超时退出码 124
+  ding -d CMD -p 1234        结束时执行自定义命令（--on-done CMD）
   ding -l [N]                看最近 N 条日志（默认 20）
   ding -q -- make test       只记日志，不弹通知
 
 通知方式按顺序尝试: notify-send → osascript (macOS) → 终端标题 + 响铃
 日志: ~/.local/state/ding.log，每行: 时间<TAB>结果<TAB>秒数<TAB>说明
 退出码: 子命令的退出码；等待超时 124；等待被 Ctrl-C 打断 130；参数错误 2
+
+-d/--on-done CMD: 结束时用 shell 执行 CMD（成功/失败/超时/中断都触发），
+  结果经环境变量 $DING_STATUS/$DING_RC/$DING_SECS/$DING_WHAT/$DING_LABEL
+  传入；其退出码不影响 ding 自身的退出码
 """
 
 from __future__ import annotations
@@ -118,6 +123,30 @@ def notify(title: str, body: str, ok: bool) -> None:
     sys.stdout.flush()
 
 
+# ---------------------------------------------------------------- 完成动作
+
+
+def run_hook(
+    cmd: str, status: str, rc: int, secs: float, what: str, label: str
+) -> None:
+    """--on-done: 结束后用 shell 执行自定义命令，结果经 DING_* 环境变量传入。"""
+    env = {
+        **os.environ,
+        "DING_STATUS": status,
+        "DING_RC": str(rc),
+        "DING_SECS": fmt_secs(secs),
+        "DING_WHAT": what,
+        "DING_LABEL": label,
+    }
+    try:
+        hrc = subprocess.run(cmd, check=False, shell=True, env=env).returncode
+    except OSError as e:
+        print(f"ding: --on-done 无法执行: {e}", file=sys.stderr)
+        return
+    if hrc != 0:
+        print(f"ding: --on-done 退出码 {hrc}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- 三种探测
 
 
@@ -150,7 +179,9 @@ def port_open(host: str, port: int) -> bool:
 # ---------------------------------------------------------------- 两种运行模式
 
 
-def run_child(cmd: list[str], timeout: float | None, quiet: bool) -> int:
+def run_child(
+    cmd: list[str], timeout: float | None, quiet: bool, on_done: str | None = None
+) -> int:
     what = shlex.join(cmd)
     t0 = time.monotonic()
     try:
@@ -174,6 +205,8 @@ def run_child(cmd: list[str], timeout: float | None, quiet: bool) -> int:
     )
     if not quiet:
         notify(label, f"{fmt_secs(secs)} · {truncate(what, 80)}", ok)
+    if on_done:
+        run_hook(on_done, status, rc, secs, what, label)
     return rc
 
 
@@ -184,6 +217,7 @@ def wait_until(
     interval: float,
     timeout: float | None,
     quiet: bool,
+    on_done: str | None = None,
 ) -> int:
     t0 = time.monotonic()
     deadline = t0 + timeout if timeout else None
@@ -204,6 +238,8 @@ def wait_until(
     print(f"ding: {label}，等待 {fmt_secs(secs)} · {describe}", file=sys.stderr)
     if not quiet:
         notify(label, f"{fmt_secs(secs)} · {describe}", ok)
+    if on_done:
+        run_hook(on_done, status, rc, secs, describe, label)
     return rc
 
 
@@ -219,6 +255,7 @@ def main(argv: list[str]) -> int:
             "示例:\n"
             "  ding -- make test        跑命令并在结束时通知\n"
             "  ding -p 12345            等 PID 退出\n"
+            "  ding -d 'say done' -p 12345   结束后执行自定义命令\n"
             "  ding -t 300 -w 5432      最多等 5 分钟，等端口开起来\n"
             "  ding -f build/done        等文件出现\n"
             "  ding -l 10                看最近 10 条日志\n"
@@ -237,6 +274,13 @@ def main(argv: list[str]) -> int:
     )
     ap.add_argument(
         "-t", "--timeout", type=float, metavar="SEC", help="最长等多久；超时退出码 124"
+    )
+    ap.add_argument(
+        "-d",
+        "--on-done",
+        metavar="CMD",
+        help="完成时用 shell 执行 CMD（成功/失败/超时/中断都触发）；"
+        "结果经 $DING_STATUS/$DING_RC/$DING_SECS/$DING_WHAT/$DING_LABEL 传入",
     )
     ap.add_argument("-q", "--quiet", action="store_true", help="不弹通知，仍记日志")
     ap.add_argument(
@@ -270,7 +314,7 @@ def main(argv: list[str]) -> int:
         return show_log(args.log)
 
     if cmd:
-        return run_child(cmd, args.timeout, args.quiet)
+        return run_child(cmd, args.timeout, args.quiet, args.on_done)
 
     if args.pid is not None:
         if args.pid <= 0:
@@ -282,6 +326,7 @@ def main(argv: list[str]) -> int:
             args.interval,
             args.timeout,
             args.quiet,
+            args.on_done,
         )
 
     if args.wait_port is not None:
@@ -296,6 +341,7 @@ def main(argv: list[str]) -> int:
             args.interval,
             args.timeout,
             args.quiet,
+            args.on_done,
         )
 
     if args.wait_file is not None:
@@ -307,6 +353,7 @@ def main(argv: list[str]) -> int:
             args.interval,
             args.timeout,
             args.quiet,
+            args.on_done,
         )
     return 2
 
