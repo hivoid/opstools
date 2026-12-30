@@ -7,11 +7,21 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
 import ding
+
+
+@pytest.fixture(autouse=True)
+def _isolate_log(tmp_path, monkeypatch):
+    """把日志重定向到临时目录，避免污染真实的 ~/.local/state/ding.log。"""
+    monkeypatch.setattr(ding, "LOG_PATH", str(tmp_path / "ding.log"))
 
 
 class TestPure:
@@ -75,3 +85,99 @@ class TestWait:
         threading.Timer(0.2, p.touch).start()
         rc = ding.wait_until(lambda: p.exists(), str(p), "ok", 0.05, 2, True)
         assert rc == 0
+
+
+class TestOnDone:
+    def test_hook_runs_on_success(self, tmp_path):
+        out = tmp_path / "out"
+        rc = ding.run_child(["true"], None, True, f'echo "$DING_STATUS" > {out}')
+        assert rc == 0
+        assert out.read_text().strip() == "ok"
+
+    def test_hook_runs_on_failure(self, tmp_path):
+        out = tmp_path / "out"
+        rc = ding.run_child(
+            ["sh", "-c", "exit 7"], None, True, f'echo "$DING_LABEL" > {out}'
+        )
+        assert rc == 7
+        assert out.read_text().strip() == "失败 (退出码 7)"
+
+    def test_hook_env_vars(self, tmp_path):
+        out = tmp_path / "out"
+        hook = (
+            f'printf "%s|%s|%s|%s" "$DING_STATUS" "$DING_RC" '
+            f'"$DING_SECS" "$DING_WHAT" > {out}'
+        )
+        rc = ding.run_child(["sh", "-c", "exit 3"], None, True, hook)
+        assert rc == 3
+        status, hook_rc, secs, what = out.read_text().split("|")
+        assert (status, hook_rc) == ("rc=3", "3")
+        assert secs.endswith("s")
+        assert what == "sh -c 'exit 3'"
+
+    def test_hook_runs_on_timeout(self, tmp_path):
+        out = tmp_path / "out"
+        rc = ding.run_child(["sleep", "30"], 0.3, True, f'echo "$DING_STATUS" > {out}')
+        assert rc == 124
+        assert out.read_text().strip() == "timeout"
+
+    def test_wait_mode_hook(self, tmp_path):
+        out = tmp_path / "out"
+        p = tmp_path / "f"
+        p.touch()
+        rc = ding.wait_until(
+            lambda: p.exists(),
+            "wait file",
+            "ok",
+            0.05,
+            1,
+            True,
+            f'echo "$DING_WHAT" > {out}',
+        )
+        assert rc == 0
+        assert out.read_text().strip() == "wait file"
+
+    def test_hook_exit_code_does_not_change_rc(self, tmp_path):
+        out = tmp_path / "out"
+        rc = ding.run_child(["true"], None, True, f"echo x > {out}; exit 9")
+        assert rc == 0
+        assert out.read_text().strip() == "x"
+
+    def test_missing_command_skips_hook(self, tmp_path):
+        out = tmp_path / "out"
+        rc = ding.run_child(["no-such-bin-xyz"], None, True, f"echo hi > {out}")
+        assert rc == 127
+        assert not out.exists()
+
+
+class TestCli:
+    def test_short_alias(self, tmp_path):
+        out = tmp_path / "out"
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(Path(ding.__file__).resolve()),
+                "-q",
+                "-d",
+                f"echo hi > {out}",
+                "--",
+                "true",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "HOME": str(tmp_path)},
+        )
+        assert r.returncode == 0, r.stderr
+        assert out.read_text().strip() == "hi"
+
+    def test_help_lists_on_done(self):
+        r = subprocess.run(
+            [sys.executable, str(Path(ding.__file__).resolve()), "-h"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert r.returncode == 0
+        assert "--on-done" in r.stdout
+        assert "DING_STATUS" in r.stdout
