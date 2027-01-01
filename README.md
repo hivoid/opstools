@@ -16,7 +16,7 @@ over time.
 | [dly](#dly)         | Python 3.8+  | Open, view, and list daily notes and task notes; short date expressions with composable offsets, configurable editor and viewer          |
 | [fo](#fo)           | Bash 4+      | Open any file in seconds: fuzzy-pick with fzf, Enter opens it via a mapped or default opener; optional preview, dry-run                  |
 | [lsport](#lsport)   | Python 3.8+  | Show which process is listening on a port; TCP/UDP, optional SIGTERM with confirm/dry-run                                                |
-| [ding](#ding)       | Python 3.8+  | Event: run a command or wait for a PID/port/file condition to be met, then notify you and log the result and duration                    |
+| [ding](#ding)       | Python 3.8+  | Event: run a command or wait for a PID/port/file condition to be met, then notify you and log the result and duration; optional `--on-done` runs a custom command |
 
 ## Principles
 
@@ -859,10 +859,11 @@ The tool exits `3` with a message; it does not guess.
 
 `ding` waits for something to finish and then tells you: run a command, wait
 for a PID to exit, wait for a port to start listening, or wait for a file to
-appear — then log the outcome and duration and send a notification. Waiting
-modes probe at a fixed interval, and every mode shares the same timeout,
-quiet, logging, notification, and exit-code behavior. Single file, Python 3.8+,
-standard library only.
+appear — then log the outcome and duration and send a notification, and
+optionally run a custom command via `-d` / `--on-done`. Waiting modes probe
+at a fixed interval, and every mode shares the same timeout, quiet, logging,
+notification, and exit-code behavior. Single file, Python 3.8+, standard
+library only.
 
 ### See it in 10 seconds
 
@@ -895,6 +896,9 @@ outcome and elapsed time, not the command's output.
   is gone; useful after detaching a daemon or a long-running job.
 - **Wait for a lock or marker file** — `ding -f /tmp/x.lock` waits until the
   path exists (either a file or a directory); `~` is expanded.
+- **Run a custom command on completion** — `ding -d 'say done' -p 12345`
+  executes `CMD` through a shell after logging and notifying; this run's
+  outcome is passed via `DING_*` environment variables.
 - **Keep a history, skip the popup** — each completed command or wait run is
   appended to `~/.local/state/ding.log`; `-q` suppresses only the notification.
 
@@ -968,6 +972,36 @@ Columns are: local timestamp (`%Y-%m-%dT%H:%M:%S`), status (`ok`, `rc=N`,
 `端口 127.0.0.1:8080 开放`, or `文件 /tmp/x.lock 出现`. `-l [N]` parses the
 four columns and prints a readable table; malformed lines are printed raw.
 
+### Run a custom command when done
+
+`-d CMD` / `--on-done CMD` runs `CMD` through a shell at the end of a run
+(after logging, the stderr summary, and the notification). Pipelines,
+redirections, and `&&` all work; the command's stdout/stderr is inherited
+untouched.
+
+```bash
+ding -d 'say done' -p 12345                      # voice note when a PID exits
+ding -d 'cp build/out.bin ~/tmp/' -f build/done  # fetch results when a marker appears
+ding -d '[ "$DING_STATUS" = ok ] && say passed' -- make test
+```
+
+The command reads this run's outcome from the environment:
+
+| Variable       | Content                                                          |
+| -------------- | ---------------------------------------------------------------- |
+| `$DING_STATUS` | `ok` / `rc=N` / `timeout` / `interrupt`                          |
+| `$DING_RC`     | numeric exit code (`124` on timeout, `130` on interrupt)         |
+| `$DING_SECS`   | human-readable duration (e.g. `1m30s`)                           |
+| `$DING_WHAT`   | description text, same as the log's fourth column                |
+| `$DING_LABEL`  | notification title text (`成功`, `失败 (退出码 N)`, `超时`, `中断`) |
+
+Behavior: all four outcomes trigger the command (filter on `$DING_STATUS`
+yourself if you only want success); the command's exit code never changes
+`ding`'s own — a non-zero code only prints `ding: --on-done 退出码 N` on
+stderr; `-q` suppresses notifications but not the command; `-l` ignores the
+option; `CMD` must appear before the child command (everything after `--`
+belongs to it).
+
 ### Usage
 
 ```bash
@@ -981,6 +1015,8 @@ ding -w '[::1]:5432'               # bracketed IPv6 host
 ding -f /tmp/x.lock                # wait for a path to appear
 ding -t 600 -w 8080                # timeout after 600 s (exit 124)
 ding -i 0.5 -f build/done          # probe every 0.5 s
+ding -d 'say done' -p 12345        # run a custom command on completion
+ding -d 'say passed' -- make test  # voice note on success only ($DING_STATUS)
 ding -q -- make test               # log only, no popup
 ding -l                            # show the last 20 log entries
 ding -l 10                         # show the last 10
@@ -993,6 +1029,7 @@ ding -l 10                         # show the last 10
 | `-f`, `--wait-file PATH`   | wait for PATH to appear                                    |
 | `-i`, `--interval SEC`     | probe interval for wait modes (default `2.0`)              |
 | `-t`, `--timeout SEC`      | maximum wait/run time; timeout exits `124`                 |
+| `-d`, `--on-done CMD`      | custom command run through a shell on completion           |
 | `-q`, `--quiet`            | do not send notifications; still log and print the summary |
 | `-l`, `--log [N]`          | show the last `N` log entries (default `20`)               |
 
@@ -1013,6 +1050,11 @@ ding -l 10                         # show the last 10
 - A command's own exit code is propagated as-is (including non-zero values);
   notification/log status distinguishes successful (`ok`) from failed
   (`rc=N`) runs.
+- `-d` / `--on-done` runs its command at the end of a run (after logging,
+  the summary, and the notification): all outcomes trigger it, its exit code
+  never changes `ding`'s, `-q` does not suppress it, and `-l` ignores it;
+  when the command is missing (exit `127`) nothing ran, so it is not
+  triggered.
 - `-l` is read-only and exits `0` even when the log is missing or empty.
 - `__main__` catches a top-level KeyboardInterrupt and exits `130`.
 
@@ -1027,6 +1069,7 @@ ding -l 10                         # show the last 10
 | `ding -f path`           | wait for a file/directory to appear           |
 | `ding -t 600 -w 8080`    | wait at most 600 seconds (timeout exit `124`) |
 | `ding -i 0.5 -w 8080`    | probe every 0.5 seconds                       |
+| `ding -d 'say done' …`   | run a custom command on completion            |
 | `ding -q -- make test`   | log only; suppress notifications              |
 | `ding -l` / `ding -l 10` | show recent log entries (default 20)          |
 | `ding -h`                | show usage text                               |
@@ -1055,7 +1098,9 @@ polling and exit `124`, leaving the watched process/file untouched.
 
 The child command's exit code in command mode; `124` on timeout; `127` when
 the command cannot be found; `130` on Ctrl-C; `2` for argument/usage errors;
-`0` for successful waits and for `-l`.
+`0` for successful waits and for `-l`. The `-d` command's exit code is not
+among these — it only prints a stderr note and never changes `ding`'s exit
+code.
 
 **What if there is no desktop notification daemon?**
 
